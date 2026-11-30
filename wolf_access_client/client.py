@@ -593,19 +593,22 @@ class WolfAccessClient:
 
     def evaluation(self, *, subject: Wrn | str, action: str, resource: Wrn | str,
                    client_wrn: Wrn | str, end_to_end: bool = False,
-                   consistency_token: str | None = None) -> Decision:
+                   consistency_token: str | None = None,
+                   agent_wrn: Wrn | str | None = None) -> Decision:
         """May the principal `subject`, calling through the app `client_wrn`,
         do `action` (a permission) on `resource`? A missing resource is a deny
         like any other (AC-15). `end_to_end`: the app uses end-to-end
         encryption (AC-19)."""
         body = {"subject": _subject(subject), "action": _action(action),
                 "resource": _resource(resource),
-                "context": self._context(client_wrn, end_to_end, consistency_token)}
+                "context": self._context(client_wrn, end_to_end, consistency_token,
+                                         agent_wrn=agent_wrn)}
         return _decision(self._decide(EVALUATION_PATH, _encode(body), MAX_BODY))
 
     def check(self, *, subject: Wrn | str, action: str, resource: Wrn | str,
               client_wrn: Wrn | str, end_to_end: bool = False,
-              consistency_token: str | None = None) -> bool:
+              consistency_token: str | None = None,
+              agent_wrn: Wrn | str | None = None) -> bool:
         """Fail-closed boolean helper (INT-F4): True only when `evaluation`
         returns `Decision(allowed=True)`, and False on deny or any
         `WolfAccessError` (`AccessUnavailable`). Bad arguments still raise
@@ -615,6 +618,7 @@ class WolfAccessClient:
                 subject=subject, action=action, resource=resource,
                 client_wrn=client_wrn, end_to_end=end_to_end,
                 consistency_token=consistency_token,
+                agent_wrn=agent_wrn,
             ).allowed
         except WolfAccessError:
             return False
@@ -622,7 +626,8 @@ class WolfAccessClient:
     def evaluations(self, *, subject: Wrn | str, client_wrn: Wrn | str,
                     items: Sequence[EvaluationItem], semantic: str = "execute_all",
                     end_to_end: bool = False,
-                    consistency_token: str | None = None) -> list[Decision]:
+                    consistency_token: str | None = None,
+                    agent_wrn: Wrn | str | None = None) -> list[Decision]:
         """Several checks for one principal and app in one call (at most 1000).
         Returns one `Decision` per item, in order. `semantic` is the AuthZEN
         `evaluations_semantic`; items after the one that stopped the batch are
@@ -637,7 +642,8 @@ class WolfAccessClient:
         if not all(isinstance(item, EvaluationItem) for item in items):
             raise ValueError("items must be EvaluationItem values")
         body = {"subject": _subject(subject),
-                "context": self._context(client_wrn, end_to_end, consistency_token),
+                "context": self._context(client_wrn, end_to_end, consistency_token,
+                                         agent_wrn=agent_wrn),
                 "options": {"evaluations_semantic": semantic},
                 "evaluations": [{"action": _action(i.action), "resource": _resource(i.resource)}
                                 for i in items]}
@@ -651,7 +657,8 @@ class WolfAccessClient:
 
     def search_resources(self, *, subject: Wrn | str, action: str, resource_type: str,
                          client_wrn: Wrn | str, end_to_end: bool = False,
-                         page_size: int | None = None) -> Iterator[Wrn]:
+                         page_size: int | None = None,
+                         agent_wrn: Wrn | str | None = None) -> Iterator[Wrn]:
         """The WRNs of `resource_type` (`<service>.<type>`) the principal may
         `action` through the app (INT-F2: then filter in the service's own
         database), fetched a page at a time as the iterator is consumed.
@@ -663,7 +670,8 @@ class WolfAccessClient:
             raise ValueError(f"page_size must be an integer from 1 to {PAGE_MAX}")
         body = {"subject": _subject(subject), "action": _action(action),
                 "resource": {"type": rtype},
-                "context": self._context(client_wrn, end_to_end, None, consistency=False)}
+                "context": self._context(client_wrn, end_to_end, None, consistency=False,
+                                         agent_wrn=agent_wrn)}
         return self._search_pages(body, rtype, page_size)
 
     def _search_pages(self, body: dict[str, Any], rtype: str,
@@ -695,7 +703,7 @@ class WolfAccessClient:
             token = next_token
 
     def _context(self, client_wrn: Any, end_to_end: Any, consistency_token: Any, *,
-                 consistency: bool = True) -> dict[str, Any]:
+                 consistency: bool = True, agent_wrn: Any = None) -> dict[str, Any]:
         if client_wrn is None:
             raise ValueError("client_wrn, the connected app, is required (AC-19)")
         if not isinstance(end_to_end, bool):
@@ -704,6 +712,11 @@ class WolfAccessClient:
             raise ValueError("consistency_token must be a string")
         out: dict[str, Any] = {"client_wrn": str(as_wrn(client_wrn, "client_wrn")),
                                "end_to_end": end_to_end}
+        if agent_wrn is not None:
+            agent = as_wrn(agent_wrn, "agent_wrn")
+            if agent.service != "access" or agent.type != "agent":
+                raise ValueError("agent_wrn must be wrn:access:agent/<id>")  # wrn-ok
+            out["agent_wrn"] = str(agent)
         token = consistency_token if consistency_token and consistency_token.strip() \
             else self._zedtoken
         if consistency and token:

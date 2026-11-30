@@ -131,9 +131,22 @@ def test_page_size_is_1_to_1000(server, size):
     ("client_wrn", None, ValueError), ("action", "", ValueError), ("action", 5, ValueError),
     ("resource_type", "tasks/task", ValueError), ("resource_type", "Tasks.task", ValueError),
     ("resource_type", "tasks.task.read", ValueError), ("resource_type", None, ValueError),
+    ("agent_wrn", "bad", WrnError), ("agent_wrn", USER, ValueError), ("agent_wrn", 5, TypeError),
 ])
 def test_resource_search_arguments_are_checked_at_the_call(server, field_name, value, error):
     """Checked when the search is created, not at the first `next()`."""
     with pytest.raises(error):
         resources(make(server.url), **{field_name: value})
     assert server.requests == []
+
+
+def test_resource_search_sends_agent_wrn_in_context(server):
+    from tests.helpers import AGENT
+    server.reply = page(tasks(T1))
+    client = make(server.url)
+    assert list(resources(client)) == [T1]
+    assert "agent_wrn" not in server.requests[0].body["context"]
+    assert list(resources(client, agent_wrn=AGENT)) == [T1]
+    assert server.requests[1].body["context"]["agent_wrn"] == str(AGENT)
+    assert list(resources(client, agent_wrn=str(AGENT))) == [T1]
+    assert server.requests[2].body["context"]["agent_wrn"] == str(AGENT)

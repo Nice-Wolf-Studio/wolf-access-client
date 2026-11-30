@@ -92,6 +92,17 @@ def test_end_to_end_is_sent(server):
     assert server.requests[0].body["context"]["end_to_end"] is True
 
 
+def test_agent_wrn_is_sent_when_provided_and_omitted_when_none(server):
+    evaluate(make(server.url))
+    assert "agent_wrn" not in server.requests[0].body["context"]
+
+    evaluate(make(server.url), agent_wrn=AGENT)
+    assert server.requests[1].body["context"]["agent_wrn"] == str(AGENT)
+
+    evaluate(make(server.url), agent_wrn=str(AGENT))
+    assert server.requests[2].body["context"]["agent_wrn"] == str(AGENT)
+
+
 def test_base_url_with_path_and_trailing_slash(server):
     evaluate(make(server.url + "/prefix/"))
     assert server.requests[0].path == "/prefix/access/v1/evaluation"
@@ -128,6 +139,10 @@ def test_subject_app_and_resource_are_never_supplied_by_the_library(server, miss
     ("action", "", ValueError), ("action", "  ", ValueError), ("action", None, ValueError),
     ("end_to_end", "yes", ValueError), ("end_to_end", None, ValueError),
     ("consistency_token", b"GhUK", ValueError), ("consistency_token", 5, ValueError),
+    ("agent_wrn", "not-a-wrn", WrnError),
+    ("agent_wrn", USER, ValueError),
+    ("agent_wrn", TASK, ValueError),
+    ("agent_wrn", 5, TypeError),
 ])
 def test_bad_arguments_are_refused_before_sending(server, field_name, value, error):
     with pytest.raises(error):
@@ -274,6 +289,12 @@ def test_check_returns_bool_and_fails_closed(server):
     server.reply = Reply(body={"decision": True})
     assert client.check(subject=USER, action="tasks.task.read", resource=TASK,
                         client_wrn=APP) is True
+    assert client.check(subject=USER, action="tasks.task.read", resource=TASK,
+                        client_wrn=APP, agent_wrn=AGENT) is True
+    assert server.requests[1].body["context"]["agent_wrn"] == str(AGENT)
+    with pytest.raises(ValueError):
+        client.check(subject=USER, action="tasks.task.read", resource=TASK,
+                     client_wrn=APP, agent_wrn=USER)
     server.reply = Reply(body={"decision": False})
     assert client.check(subject=USER, action="tasks.task.read", resource=TASK,
                         client_wrn=APP) is False

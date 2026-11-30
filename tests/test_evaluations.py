@@ -36,6 +36,23 @@ def answers(*decisions):
     return Reply(body={"evaluations": [{"decision": d} for d in decisions]})
 
 
+def test_evaluations_agent_wrn_context_and_validation(server):
+    from tests.helpers import AGENT
+    server.reply = answers(True, True, True)
+    client = make(server.url)
+    batch(client)
+    assert "agent_wrn" not in server.requests[0].body["context"]
+    batch(client, agent_wrn=AGENT)
+    assert server.requests[1].body["context"]["agent_wrn"] == str(AGENT)
+    batch(client, agent_wrn=str(AGENT))
+    assert server.requests[2].body["context"]["agent_wrn"] == str(AGENT)
+    with pytest.raises(ValueError):
+        batch(client, agent_wrn=USER)
+    with pytest.raises(WrnError):
+        batch(client, agent_wrn="bad")
+    assert len(server.requests) == 3
+
+
 def test_request_is_the_authzen_batch_shape(server):
     server.reply = answers(True, False, True)
     batch(make(server.url))
